@@ -138,14 +138,13 @@ def fetch_jobs(dataset_id: str) -> list[dict]:
 
 # ─── Step 2: Score jobs with Claude ──────────────────────────────────────────
 
-def score_jobs(jobs: list[dict]) -> list[dict]:
-    print("🤖 Scoring jobs with Claude API...")
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+BATCH_SIZE = 5  # Score 5 jobs per API call — prevents token truncation
 
-    # Build compact job list for the prompt
+def score_batch(client, jobs: list[dict], global_offset: int) -> list[dict]:
+    """Score a small batch of jobs. Returns list of score dicts with global job_index."""
     jobs_block = ""
     for i, j in enumerate(jobs):
-        desc = (j.get("descriptionText") or "")[:1800]
+        desc = (j.get("descriptionText") or "")[:800]  # Shorter per-job to stay within limits
         jobs_block += (
             f"\n--- JOB {i} ---\n"
             f"Title: {j.get('title')}\n"
@@ -163,38 +162,75 @@ RESUME:
 JOBS:
 {jobs_block}
 
-For each job, return a JSON array where each object has:
-  - "job_index": integer (0-based)
+For each job (JOB 0 through JOB {len(jobs)-1}), return a JSON array where each object has:
+  - "job_index": integer (0-based, matching the JOB number above)
   - "score": integer 1-10
-  - "seniority_stretch": true if the role is likely senior to the candidate's experience
-  - "reason": one sentence explaining the score
+  - "seniority_stretch": true if the role requires 4+ years and candidate has ~2 years
+  - "reason": one concise sentence (max 15 words) explaining the score
 
 Scoring rubric:
-- 8-10: Strong keyword overlap, appropriate seniority, domain fits, recruiter would shortlist immediately
-- 6-7: Good overlap with 1-2 gaps; likely shortlisted with tailored resume
-- 4-5: Moderate overlap but significant gaps in tools, experience, or domain
-- 1-3: Wrong stack, too senior, or clearly wrong domain
+- 8-10: Strong keyword overlap, appropriate seniority, domain fits well
+- 6-7: Good overlap with 1-2 gaps; shortlistable with tailored resume
+- 4-5: Moderate overlap but significant gaps in tools or experience
+- 1-3: Wrong stack, too senior (5+ yrs), or clearly wrong domain
 
-IMPORTANT: Be realistic. The candidate has ~2 years of experience. Senior/lead roles requiring 5+ years should score ≤4. Roles requiring R/SAS/SPSS/Snowflake/SSIS that are NOT in the resume should score lower.
+Candidate stack: Python, SQL, Pandas, Tableau, Power BI, FastAPI, PostgreSQL, ETL, EDA, ~2 yrs experience.
+Gaps: no R, SAS, SPSS, Snowflake, SSIS, Oracle, Spark, dbt.
 
-Return ONLY the JSON array, no markdown fences, no explanation."""
+Return ONLY a valid JSON array with exactly {len(jobs)} objects. No markdown, no explanation."""
 
     message = client.messages.create(
         model="claude-sonnet-4-20250514",
-        max_tokens=1500,
+        max_tokens=600,  # 5 jobs × ~120 tokens each = well within limit
         messages=[{"role": "user", "content": prompt}],
     )
 
     raw = message.content[0].text.strip()
     # Strip accidental markdown fences
     if raw.startswith("```"):
-        raw = raw.split("```")[1]
+        parts = raw.split("```")
+        raw = parts[1] if len(parts) > 1 else raw
         if raw.startswith("json"):
             raw = raw[4:]
-    scores = json.loads(raw)
+    raw = raw.strip()
+
+    batch_scores = json.loads(raw)
+
+    # Remap local job_index (0-4) to global index
+    for s in batch_scores:
+        s["job_index"] = s["job_index"] + global_offset
+
+    return batch_scores
+
+
+def score_jobs(jobs: list[dict]) -> list[dict]:
+    print("🤖 Scoring jobs with Claude API (batches of 5)...")
+    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+
+    all_scores = []
+    for batch_start in range(0, len(jobs), BATCH_SIZE):
+        batch = jobs[batch_start : batch_start + BATCH_SIZE]
+        batch_num = batch_start // BATCH_SIZE + 1
+        total_batches = (len(jobs) + BATCH_SIZE - 1) // BATCH_SIZE
+        print(f"  Batch {batch_num}/{total_batches} (jobs {batch_start}–{batch_start+len(batch)-1})...")
+
+        try:
+            scores = score_batch(client, batch, batch_start)
+            all_scores.extend(scores)
+        except (json.JSONDecodeError, Exception) as e:
+            print(f"  ⚠️  Batch {batch_num} failed ({e}), assigning score 0 to those jobs")
+            for i in range(len(batch)):
+                all_scores.append({
+                    "job_index": batch_start + i,
+                    "score": 0,
+                    "seniority_stretch": False,
+                    "reason": "Scoring failed for this batch",
+                })
+
+        time.sleep(1)  # Brief pause between API calls
 
     # Merge scores back into job dicts
-    score_map = {s["job_index"]: s for s in scores}
+    score_map = {s["job_index"]: s for s in all_scores}
     enriched = []
     for i, job in enumerate(jobs):
         s = score_map.get(i, {})
@@ -205,7 +241,7 @@ Return ONLY the JSON array, no markdown fences, no explanation."""
             "score_reason": s.get("reason", ""),
         })
 
-    print(f"  ✓ Scored {len(enriched)} jobs")
+    print(f"  ✓ Scored {len(enriched)} jobs across {len(jobs) // BATCH_SIZE + (1 if len(jobs) % BATCH_SIZE else 0)} batches")
     return enriched
 
 # ─── Step 3: Build HTML email ─────────────────────────────────────────────────
@@ -308,6 +344,7 @@ def build_email_html(qualified: list[dict], all_jobs: list[dict]) -> str:
   </div>
 </body>
 </html>"""
+
 
 # ─── Step 4: Send email ───────────────────────────────────────────────────────
 
