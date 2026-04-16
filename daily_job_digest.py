@@ -1,9 +1,10 @@
 """
 daily_job_digest.py
 -------------------
-Scrapes LinkedIn for data analyst jobs posted in the past 24h (Canada),
+Scrapes LinkedIn for data analyst jobs posted in the past 24h,
 scores each one against a hardcoded resume using the Claude API,
-filters to fit ≥ 6/10, and sends a formatted HTML digest email via Gmail SMTP.
+filters to Canada-based or remote-eligible roles with fit ≥ 6/10,
+and sends a formatted HTML digest email via Gmail SMTP.
 
 Required environment variables (set as GitHub Actions secrets):
   APIFY_TOKEN          – your Apify API token
@@ -41,6 +42,40 @@ LINKEDIN_URL  = (
 )
 JOB_COUNT     = 25
 MIN_FIT_SCORE = 6
+
+# ─── Location filter: Canada or Remote ────────────────────────────────────────
+
+CANADA_KEYWORDS = {
+    "canada", "ontario", "british columbia", "alberta", "quebec", "manitoba",
+    "saskatchewan", "nova scotia", "new brunswick", "bc",
+    "toronto", "vancouver", "montreal", "ottawa", "calgary", "edmonton",
+    "winnipeg", "halifax", "waterloo", "kitchener", "mississauga", "brampton",
+}
+
+def _job_region(job: dict) -> str:
+    """Return '🍁 Canada' or '🌐 Remote', or '' if neither."""
+    location = (job.get("location") or "").lower()
+    title    = (job.get("title") or "").lower()
+    desc     = (job.get("descriptionText") or "").lower()[:300]
+
+    if any(kw in location for kw in CANADA_KEYWORDS):
+        return "🍁 Canada"
+    if "remote" in location or "remote" in title or "work from home" in desc:
+        return "🌐 Remote"
+    return ""
+
+def filter_canada_or_remote(jobs: list[dict]) -> list[dict]:
+    """Keep only jobs in Canada or explicitly remote-eligible."""
+    kept, dropped = [], []
+    for j in jobs:
+        region = _job_region(j)
+        if region:
+            j["_region"] = region
+            kept.append(j)
+        else:
+            dropped.append(j)
+    print(f"  Location filter: kept {len(kept)}, dropped {len(dropped)} (not Canada/Remote)")
+    return kept
 
 # ─── Chandranshu's resume (condensed for the scoring prompt) ──────────────────
 
@@ -256,11 +291,15 @@ def build_email_html(qualified: list[dict], all_jobs: list[dict]) -> str:
         score = j["fit_score"]
         score_color = "#2d7a4f" if score >= 8 else "#8a5d00" if score >= 6 else "#a32d2d"
         link = j.get("link", "#")
+        region = j.get("_region", "")
+        region_color = "#1a5c2a" if "Canada" in region else "#1a3a5c"
         rows += f"""
         <tr>
           <td style="padding:12px 10px;border-bottom:1px solid #eee">
             <strong style="font-size:14px">{j.get('title','')}{stretch_flag}</strong><br>
-            <span style="color:#666;font-size:13px">{j.get('companyName','')} · {j.get('location','')}</span>
+            <span style="color:#666;font-size:13px">{j.get('companyName','')} · {j.get('location','')}</span><br>
+            <span style="background:{region_color}18;color:{region_color};font-size:11px;font-weight:600;
+              padding:2px 7px;border-radius:10px;display:inline-block;margin-top:3px">{region}</span>
           </td>
           <td style="padding:12px 10px;border-bottom:1px solid #eee;white-space:nowrap;font-size:13px;color:#888">
             {j.get('postedAt','')[:10]}
@@ -299,15 +338,15 @@ def build_email_html(qualified: list[dict], all_jobs: list[dict]) -> str:
 
     <div style="background:#1a1a2e;padding:28px 32px">
       <p style="color:#9b9bbb;font-size:12px;margin:0 0 4px">Daily job digest · {today}</p>
-      <h1 style="color:#fff;font-size:22px;font-weight:600;margin:0">Data Analyst · Canada</h1>
+      <h1 style="color:#fff;font-size:22px;font-weight:600;margin:0">Data Analyst · 🍁 Canada &amp; 🌐 Remote</h1>
       <p style="color:#9b9bbb;font-size:13px;margin:8px 0 0">
-        {len(qualified)} shortlisted of {len(all_jobs)} scraped · fit score ≥ {MIN_FIT_SCORE}/10
+        {len(qualified)} shortlisted of {len(all_jobs)} Canada/Remote · fit score ≥ {MIN_FIT_SCORE}/10
       </p>
     </div>
 
     <div style="padding:24px 32px 8px">
       <p style="font-size:13px;color:#888;margin:0 0 16px">
-        ⚠️ = seniority stretch — apply with a carefully tailored resume
+        🍁 = Canada-based &nbsp;·&nbsp; 🌐 = Remote-eligible &nbsp;·&nbsp; ⚠️ = seniority stretch
       </p>
       <table width="100%" cellpadding="0" cellspacing="0"
         style="border-collapse:collapse;font-family:-apple-system,sans-serif">
@@ -377,6 +416,12 @@ def main():
 
     if not jobs:
         print("⚠️  No jobs returned. Exiting.")
+        sys.exit(0)
+
+    # 1b. Filter to Canada or Remote before scoring (saves API cost)
+    jobs = filter_canada_or_remote(jobs)
+    if not jobs:
+        print("⚠️  No Canada/Remote jobs found today. Exiting.")
         sys.exit(0)
 
     # 2. Score
