@@ -1,0 +1,52 @@
+name: Daily Job Hunt
+
+on:
+  schedule:
+    # Runs every weekday at 8:00 AM Eastern (13:00 UTC)
+    - cron: "0 13 * * 1-5"
+  workflow_dispatch:  # Allow manual trigger from GitHub UI
+
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # ── Stage 1: Scrape ──────────────────────────────────────────────────────
+      - name: Stage 1 — Scrape LinkedIn jobs
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: python scraper/apify_scraper.py
+
+      # ── Stage 2: Score ───────────────────────────────────────────────────────
+      - name: Stage 2 — Score jobs with Claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python scorer/score_jobs.py
+
+      # ── Stage 3: Tailor ──────────────────────────────────────────────────────
+      - name: Stage 3 — Tailor resumes for top jobs
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python tailor/tailor_resume.py --jobs data/scored_jobs.json --threshold 7
+
+      # ── Stage 4: Notify ──────────────────────────────────────────────────────
+      - name: Stage 4 — Send digest email
+        env:
+          GMAIL_EMAIL:        ${{ secrets.GMAIL_EMAIL }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: >
+          python notifier/send_email.py
+          --jobs data/scored_jobs.json
+          --tailored data/tailored_resumes.json

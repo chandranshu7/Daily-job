@@ -1,0 +1,18 @@
+# Pipeline data outputs (regenerated each run)
+data/raw_jobs.json
+data/scored_jobs.json
+data/tailored_resumes.json
+
+# Tailored resumes (generated output, not source)
+output/resumes/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# OS
+.DS_Store
