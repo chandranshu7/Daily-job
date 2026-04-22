@@ -2,13 +2,12 @@
 """
 notifier/send_email.py
 ----------------------
-Stage 3 (+ Stage 4 integration): Build and send the daily job digest email.
-Reads data/scored_jobs.json for job results and optionally
-data/tailored_resumes.json to annotate jobs with tailored resume filenames.
+Stage 3: Build and send the daily job digest email.
+Reads data/scored_jobs.json and emails a formatted HTML digest.
 
 Usage:
     python notifier/send_email.py
-    python notifier/send_email.py --jobs data/scored_jobs.json --tailored data/tailored_resumes.json
+    python notifier/send_email.py --jobs data/scored_jobs.json
 """
 
 import os
@@ -26,15 +25,10 @@ GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
 TO_EMAIL = os.environ.get("TO_EMAIL", GMAIL_EMAIL)
 
 JOBS_PATH = Path("data/scored_jobs.json")
-TAILORED_PATH = Path("data/tailored_resumes.json")
 MIN_FIT_SCORE = 6
 
 
-def build_email_html(
-    qualified: list[dict],
-    all_jobs: list[dict],
-    tailored_map: dict[str, dict],
-) -> str:
+def build_email_html(qualified: list[dict], all_jobs: list[dict]) -> str:
     today = datetime.now(timezone.utc).strftime("%B %d, %Y")
     skipped = [j for j in all_jobs if j.get("score", 0) < MIN_FIT_SCORE]
 
@@ -47,17 +41,6 @@ def build_email_html(
         region = j.get("_region", "")
         region_color = "#1a5c2a" if "Canada" in region else "#1a3a5c"
 
-        # Tailored resume note
-        job_key = f"{j.get('company', '')}|{j.get('title', '')}"
-        tailored = tailored_map.get(job_key)
-        tailored_note = ""
-        if tailored:
-            fname = Path(tailored.get("resume_docx_path") or tailored.get("resume_md_path", "")).name
-            tailored_note = f"""
-          <div style="margin-top:5px;font-size:11px;color:#2d7a4f">
-            ✅ Tailored resume generated: {fname}
-          </div>"""
-
         rows += f"""
         <tr>
           <td style="padding:12px 10px;border-bottom:1px solid #eee">
@@ -65,7 +48,6 @@ def build_email_html(
             <span style="color:#666;font-size:13px">{j.get('company', '')} · {j.get('location', '')}</span><br>
             <span style="background:{region_color}18;color:{region_color};font-size:11px;font-weight:600;
               padding:2px 7px;border-radius:10px;display:inline-block;margin-top:3px">{region}</span>
-            {tailored_note}
           </td>
           <td style="padding:12px 10px;border-bottom:1px solid #eee;white-space:nowrap;font-size:13px;color:#888">
             {(j.get('postedAt') or '')[:10]}
@@ -95,13 +77,6 @@ def build_email_html(
           </td>
         </tr>"""
 
-    tailored_count = len(tailored_map)
-    tailored_note_header = (
-        f" · {tailored_count} resume(s) auto-tailored"
-        if tailored_count > 0
-        else ""
-    )
-
     return f"""<!DOCTYPE html>
 <html>
 <head><meta charset="UTF-8"></head>
@@ -113,7 +88,7 @@ def build_email_html(
       <p style="color:#9b9bbb;font-size:12px;margin:0 0 4px">Daily job digest · {today}</p>
       <h1 style="color:#fff;font-size:22px;font-weight:600;margin:0">Data Analyst · 🍁 Canada &amp; 🌐 Remote</h1>
       <p style="color:#9b9bbb;font-size:13px;margin:8px 0 0">
-        {len(qualified)} shortlisted of {len(all_jobs)} Canada/Remote · fit score ≥ {MIN_FIT_SCORE}/10{tailored_note_header}
+        {len(qualified)} shortlisted of {len(all_jobs)} Canada/Remote · fit score ≥ {MIN_FIT_SCORE}/10
       </p>
     </div>
 
@@ -177,7 +152,6 @@ def send_email(html: str, job_count: int):
 def main():
     parser = argparse.ArgumentParser(description="Stage 3: Send job digest email")
     parser.add_argument("--jobs", default=str(JOBS_PATH))
-    parser.add_argument("--tailored", default=str(TAILORED_PATH))
     args = parser.parse_args()
 
     jobs_path = Path(args.jobs)
@@ -186,17 +160,6 @@ def main():
         sys.exit(1)
 
     all_jobs = json.loads(jobs_path.read_text(encoding="utf-8"))
-
-    # Load tailored resume summary if it exists
-    tailored_map: dict[str, dict] = {}
-    tailored_path = Path(args.tailored)
-    if tailored_path.exists():
-        summaries = json.loads(tailored_path.read_text(encoding="utf-8"))
-        for s in summaries:
-            key = f"{s.get('company', '')}|{s.get('title', '')}"
-            tailored_map[key] = s
-        print(f"  Loaded {len(tailored_map)} tailored resume(s)")
-
     qualified = [j for j in all_jobs if j.get("score", 0) >= MIN_FIT_SCORE]
     qualified.sort(key=lambda j: -j.get("score", 0))
 
@@ -207,7 +170,7 @@ def main():
     if not qualified:
         print("  No qualifying jobs today. Sending empty digest.")
 
-    html = build_email_html(qualified, all_jobs, tailored_map)
+    html = build_email_html(qualified, all_jobs)
     send_email(html, len(qualified))
     print("\n✅ Done!\n")
 

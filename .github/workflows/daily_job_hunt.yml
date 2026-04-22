@@ -35,18 +35,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python scorer/score_jobs.py
 
-      # ── Stage 3: Tailor ──────────────────────────────────────────────────────
-      - name: Stage 3 — Tailor resumes for top jobs
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python tailor/tailor_resume.py --jobs data/scored_jobs.json --threshold 7
-
-      # ── Stage 4: Notify ──────────────────────────────────────────────────────
-      - name: Stage 4 — Send digest email
+      # ── Stage 3: Notify ──────────────────────────────────────────────────────
+      - name: Stage 3 — Send digest email
         env:
           GMAIL_EMAIL:        ${{ secrets.GMAIL_EMAIL }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-        run: >
-          python notifier/send_email.py
-          --jobs data/scored_jobs.json
-          --tailored data/tailored_resumes.json
+        run: python notifier/send_email.py --jobs data/scored_jobs.json
