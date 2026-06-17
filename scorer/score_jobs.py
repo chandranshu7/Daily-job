@@ -165,20 +165,28 @@ def main():
     args = parser.parse_args()
 
     jobs_path = Path(args.input)
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
     if not jobs_path.exists():
-        print(f"⚠️  {jobs_path} not found. Run scraper first.")
-        sys.exit(1)
+        print(f"⚠️  {jobs_path} not found — writing empty scored file.")
+        out.write_text("[]", encoding="utf-8")
+        sys.exit(0)
 
     jobs = json.loads(jobs_path.read_text(encoding="utf-8"))
+
     print(f"\n{'='*60}")
     print(f"  Stage 2: Score — {len(jobs)} jobs loaded")
     print(f"{'='*60}\n")
 
+    if not jobs:
+        print("⚠️  0 jobs to score. Writing empty scored file.")
+        out.write_text("[]", encoding="utf-8")
+        sys.exit(0)
+
     scored = score_jobs(jobs)
     scored.sort(key=lambda j: -j.get("score", 0))
 
-    out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(scored, indent=2), encoding="utf-8")
 
     qualified = [j for j in scored if j.get("score", 0) >= 6]

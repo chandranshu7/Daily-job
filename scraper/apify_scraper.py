@@ -27,7 +27,7 @@ LINKEDIN_URL = (
     "&f_TPR=r86400"  # past 24 hours
     "&position=1&pageNum=0"
 )
-JOB_COUNT = 25
+JOB_COUNT = 50
 OUTPUT_PATH = Path("data/raw_jobs.json")
 
 CANADA_KEYWORDS = {
@@ -81,7 +81,7 @@ def fetch_jobs(dataset_id: str) -> list[dict]:
     )
     resp.raise_for_status()
     jobs = resp.json()
-    print(f"  Retrieved {len(jobs)} jobs")
+    print(f"  Retrieved {len(jobs)} jobs from Apify")
     return jobs
 
 
@@ -104,8 +104,11 @@ def filter_canada_or_remote(jobs: list[dict]) -> list[dict]:
             j["_region"] = region
             kept.append(j)
         else:
+            # Log first few dropped so we can diagnose filter issues in Actions logs
+            if len(dropped) < 5:
+                print(f"  ✗ Dropped: {j.get('title','?')} @ {j.get('location','?')}")
             dropped.append(j)
-    print(f"  Location filter: kept {len(kept)}, dropped {len(dropped)} (not Canada/Remote)")
+    print(f"  Location filter: kept {len(kept)}, dropped {len(dropped)}")
     return kept
 
 
@@ -114,22 +117,26 @@ def main():
     print(f"  Stage 1: Scrape — {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
     print(f"{'='*60}\n")
 
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+
     run_id = run_apify_actor()
     dataset_id = wait_for_run(run_id)
     jobs = fetch_jobs(dataset_id)
 
     if not jobs:
-        print("⚠️  No jobs returned. Exiting.")
+        print("⚠️  Apify returned 0 jobs. Writing empty file and continuing.")
+        OUTPUT_PATH.write_text("[]", encoding="utf-8")
         sys.exit(0)
 
     jobs = filter_canada_or_remote(jobs)
-    if not jobs:
-        print("⚠️  No Canada/Remote jobs found. Exiting.")
-        sys.exit(0)
 
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # Always write the file — even if empty — so downstream stages don't fail
     OUTPUT_PATH.write_text(json.dumps(jobs, indent=2), encoding="utf-8")
-    print(f"\n✅ Saved {len(jobs)} jobs → {OUTPUT_PATH}\n")
+
+    if not jobs:
+        print("⚠️  0 jobs passed Canada/Remote filter. Wrote empty file.")
+    else:
+        print(f"\n✅ Saved {len(jobs)} jobs → {OUTPUT_PATH}\n")
 
 
 if __name__ == "__main__":
