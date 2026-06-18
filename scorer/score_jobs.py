@@ -127,13 +127,14 @@ def score_jobs(jobs: list[dict]) -> list[dict]:
             scores = score_batch(client, batch, batch_start)
             all_scores.extend(scores)
         except (json.JSONDecodeError, Exception) as e:
-            print(f"  ⚠️  Batch {batch_num} failed ({e}), assigning score 0")
+            err = f"{type(e).__name__}: {str(e)[:120]}"
+            print(f"  ⚠️  Batch {batch_num} failed — {err}")
             for i in range(len(batch)):
                 all_scores.append({
                     "job_index": batch_start + i,
                     "score": 0,
                     "seniority_stretch": False,
-                    "reason": "Scoring failed",
+                    "reason": f"ERR: {err[:80]}",
                 })
         time.sleep(1)
 
