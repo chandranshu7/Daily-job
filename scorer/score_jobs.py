@@ -22,7 +22,7 @@ ANTHROPIC_API_KEY = os.environ["ANTHROPIC_API_KEY"]
 INPUT_PATH = Path("data/raw_jobs.json")
 OUTPUT_PATH = Path("data/scored_jobs.json")
 BATCH_SIZE = 5
-MODEL = "claude-sonnet-4-20250514"
+MODEL = "claude-sonnet-4-6"
 
 RESUME_TEXT = """
 Name: Chandranshu Verma
